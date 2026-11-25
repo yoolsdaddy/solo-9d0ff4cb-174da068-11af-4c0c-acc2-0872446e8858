@@ -12,6 +12,20 @@ def _env_float(name: str, default: float) -> float:
     return float(raw)
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return int(raw)
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     shard_count: int = 3
@@ -23,6 +37,11 @@ class Settings:
     batch_size: int = int(os.environ.get("ALERT_BATCH_SIZE", "20"))
     # 查询时限的兜底默认值（秒），请求未带 timeout 时使用
     default_timeout: float = _env_float("ALERT_DEFAULT_TIMEOUT", 5.0)
+    # 每分钟录入预算（三个分片共享）：
+    # total=每分钟总名额；reserved=为 critical 预留的名额（普通告警最多 total-reserved）
+    budget_enabled: bool = _env_bool("ALERT_BUDGET_ENABLED", True)
+    budget_total_per_minute: int = _env_int("ALERT_BUDGET_TOTAL_PER_MINUTE", 1000)
+    budget_reserved_critical: int = _env_int("ALERT_BUDGET_RESERVED_CRITICAL", 100)
 
 
 settings = Settings()

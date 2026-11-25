@@ -8,6 +8,11 @@ services:
       ALERT_SHARD_DELAYS: "0,0,0.4"
       ALERT_DEFAULT_TIMEOUT: "5"
       ALERT_BATCH_SIZE: "20"
+      # 每分钟录入预算（三个分片共享）：总名额 10，其中 4 个预留给 critical；
+      # 普通告警每分钟最多 6 条，critical 可用全部剩余名额；耗尽返回 429
+      ALERT_BUDGET_ENABLED: "true"
+      ALERT_BUDGET_TOTAL_PER_MINUTE: "10"
+      ALERT_BUDGET_RESERVED_CRITICAL: "4"
       ALERT_DB_DIR: /data
     volumes:
       - alert-data:/data

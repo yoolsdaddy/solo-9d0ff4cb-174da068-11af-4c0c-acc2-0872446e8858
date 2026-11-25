@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS alerts (
     timestamp REAL NOT NULL,
     level TEXT NOT NULL,
     source TEXT NOT NULL,
-    message TEXT NOT NULL
+    message TEXT NOT NULL,
+    ingest_minute INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_ts_id ON alerts(timestamp DESC, id DESC);
 """
@@ -40,6 +41,16 @@ def _connect(path: str) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    # 旧库迁移：启用预算前录入的告警没有 ingest_minute，保持 NULL，
+    # 预算重放只统计该列非空的行（启用前的数据不占名额）。
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(alerts)").fetchall()}
+    if "ingest_minute" not in cols:
+        conn.execute("ALTER TABLE alerts ADD COLUMN ingest_minute INTEGER")
+    conn.commit()
+
+
 class Shard:
     """一个分片的句柄；写入走长连接 + 异步锁（见 main 中的锁）。"""
 
@@ -48,16 +59,41 @@ class Shard:
         self.path = db_path(shard_id)
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         self._write_conn = _connect(self.path)
-        self._write_conn.executescript(SCHEMA)
-        self._write_conn.commit()
+        _ensure_schema(self._write_conn)
 
-    def append(self, alert_id: str, timestamp: float, level: str, source: str, message: str) -> None:
+    def append(
+        self,
+        alert_id: str,
+        timestamp: float,
+        level: str,
+        source: str,
+        message: str,
+        ingest_minute: int | None = None,
+    ) -> None:
         # 只追加：INSERT 冲突直接抛错，不做更新
         self._write_conn.execute(
-            "INSERT INTO alerts (id, timestamp, level, source, message) VALUES (?, ?, ?, ?, ?)",
-            (alert_id, timestamp, level, source, message),
+            "INSERT INTO alerts (id, timestamp, level, source, message, ingest_minute) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (alert_id, timestamp, level, source, message, ingest_minute),
         )
         self._write_conn.commit()
+
+    def count_ingested(self, minute: int) -> tuple[int, int]:
+        """统计本分片在指定 UTC 分钟内、受预算管控的已提交告警数。
+
+        只数 ingest_minute 非空的行：启用预算前的告警该列为 NULL，不占名额。
+        返回 (普通告警数, critical 告警数)；critical 判定与预算层保持一致。
+        """
+        row = self._write_conn.execute(
+            "SELECT "
+            "SUM(CASE WHEN lower(level) = 'critical' THEN 1 ELSE 0 END) AS crit, "
+            "COUNT(*) AS total "
+            "FROM alerts WHERE ingest_minute = ?",
+            (minute,),
+        ).fetchone()
+        total = int(row["total"] or 0)
+        crit = int(row["crit"] or 0)
+        return total - crit, crit
 
     def open_snapshot(self) -> "ShardSnapshot":
         return ShardSnapshot(self.shard_id, self.path)

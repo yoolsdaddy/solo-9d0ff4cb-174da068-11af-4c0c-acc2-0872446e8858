@@ -52,3 +52,17 @@ class AppendRequest(BaseModel):
     level: str = "info"
     source: str = "manual"
     message: str = ""
+
+
+class BudgetStatus(BaseModel):
+    enabled: bool = Field(..., description="是否启用每分钟录入预算")
+    minute: int = Field(..., description="当前 UTC 分钟编号（Unix epoch 分钟）")
+    total: int = Field(..., description="每分钟总名额")
+    reserved_critical: int = Field(..., description="为 critical 预留的名额")
+    normal_cap: int = Field(..., description="普通告警每分钟上限（total-reserved）")
+    normal_committed: int = Field(..., description="普通告警已提交占用数")
+    critical_committed: int = Field(..., description="critical 告警已提交占用数")
+    normal_inflight: int = Field(..., description="普通告警在途写入占用数")
+    critical_inflight: int = Field(..., description="critical 告警在途写入占用数")
+    normal_remaining: int = Field(..., description="普通告警当前可用名额（含在途判断）")
+    total_remaining: int = Field(..., description="全部告警当前可用名额（含在途判断）")
